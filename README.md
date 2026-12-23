@@ -40,7 +40,7 @@ TOTAL TO DELETE: 1
 - **Pub/Sub topics from your events.** Every top-level message whose name ends in `Event` becomes a topic named after its fully qualified type, so `orders.v1.OrderCreatedEvent` is the topic `orders.v1.OrderCreatedEvent`
 - **Plan before you deploy.** Every change is previewed as `CREATE`, `UPDATE`, `DELETE` or `IGNORE` with totals, for both forward deploys and destroys
 - **Package scoping.** Name the proto packages you own and `protog` will never update or delete a type that belongs to anyone else. Nothing is ever deleted unless you name its package
-- **Descriptor-aware diffs.** A type whose stored descriptor is byte-for-byte equivalent to the new one is skipped, so re-deploying an unchanged contract is a no-op rather than a full bundle rewrite
+- **Descriptor-aware diffs.** Spanner skips types whose stored and desired descriptors match after normalization. Re-deploying an unchanged contract produces no DDL
 - **Terraform-style machine output.** `--json` streams NDJSON progress events on stderr and exactly one JSON result on stdout, ready for CI and for tools like the `alis` CLI to drive
 - **Descriptor inspection.** `protog fds types` and `protog fds events` list what is inside any `FileDescriptorSet`, nested messages and enums included
 - **Resilient credentials.** A rejected cached credential is retried once with a fresh client before the command fails
@@ -162,7 +162,7 @@ Every `plan`, `deploy`, `plandestroy` and `destroy` runs the same three steps: p
 
 A type belongs to a package when the package is its exact prefix and the next identifier is a type name. `orders.v1` owns `orders.v1.Order` and the nested `orders.v1.Order.Line`, but not `orders.v1.internal.Audit`, which lives in a nested package you must name separately. Naming `orders` on its own matches nothing in `orders.v1`.
 
-For Spanner, `protog` then compares the descriptor stored in the database with the one in your fds for each `UPDATE`. Identical descriptors drop the type to `IGNORE`. If either side is missing a descriptor, the command fails rather than guess.
+For Spanner, `protog` then compares the descriptor stored in the database with the one in your fds for each `UPDATE`. Matching descriptors move to `IGNORE`. The comparison accounts for Spanner’s representation of nested declarations, optional fields and packed defaults. It ignores `google.api.field_behavior` annotations, which Spanner omits from stored fields. Other field options remain part of the comparison. The original descriptor set stays intact for uploads. If either descriptor is missing, the command fails.
 
 Deploys poll the Spanner operation every three seconds and surface its progress percentage and throttling flag. Several deploys may share one database and run at the same time, each having read the bundle before the others' DDL landed, so all of them plan an `INSERT` for a shared imported type such as `google.type.DayOfWeek` and Spanner rejects every one but the first with `Type already exists`. A Spanner deploy treats that rejection (and its `NotFound` mirror for a type removed meanwhile) as a stale snapshot: it re-reads the bundle, re-plans, prints the revised plan and submits again, up to three times, before reporting the failure. Pub/Sub deploys stop scheduling new batches after the first failed topic and report the outcome of each topic individually.
 

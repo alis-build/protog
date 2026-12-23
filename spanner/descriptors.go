@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/alis-build/protog/diff"
+	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -144,6 +145,15 @@ func normalizeMessage(message *descriptorpb.DescriptorProto, proto3 bool) {
 		}
 		if field.GetTypeName() != "" {
 			field.TypeName = proto.String("." + strings.TrimPrefix(field.GetTypeName(), "."))
+		}
+		// Spanner omits google.api.field_behavior from stored descriptors.
+		// Drop only this API annotation on the comparison copy. Preserve
+		// other options, including unknown extensions, and the upload bytes.
+		if opts := field.GetOptions(); proto.HasExtension(opts, annotations.E_FieldBehavior) {
+			proto.ClearExtension(opts, annotations.E_FieldBehavior)
+			if proto.Size(opts) == 0 {
+				field.Options = nil
+			}
 		}
 		// Spanner materializes the proto3 packed default in its proto2-style
 		// stored descriptors. Preserve explicit false and all other options.
